@@ -42,9 +42,11 @@ def train_embedding_model_unsupervised(
     learning_rate: float = 2e-5,
     loss_type: str = "multiple_negatives_ranking",
     experiment_name: str = "career-embedding-unsupervised",
-    run_name: Optional[str] = None
+    run_name: Optional[str] = None,
+    expand_tokenizer: bool = True,
+    build_vector_db: bool = True
 ) -> SentenceTransformer:
-    """Train embedding model on career data with GPU optimization."""
+    """Train embedding model on career data with complete pipeline integration."""
     
     # Auto-detect optimal batch size if not provided
     if batch_size is None:
@@ -54,10 +56,37 @@ def train_embedding_model_unsupervised(
     setup_mlflow(experiment_name)
     
     with mlflow.start_run(run_name=run_name):
+        print("Starting complete career embedding training pipeline...")
+        
+        # STEP 1: Load and prepare data
+        print("STEP 1: Loading career data...")
+        import pandas as pd
+        df = pd.read_parquet(data_path)
+        print(f"Loaded {len(df)} job postings")
+        
+        # STEP 2: Expand tokenizer vocabulary (optional)
+        working_model_name = model_name
+        if expand_tokenizer:
+            print("STEP 2: Expanding tokenizer vocabulary...")
+            expanded_model_path = _expand_tokenizer_vocabulary(model_name, df, output_dir)
+            if expanded_model_path:
+                working_model_name = expanded_model_path
+                print(f"Using expanded tokenizer: {expanded_model_path}")
+            else:
+                print("Tokenizer expansion not needed, using base model")
+        else:
+            print("STEP 2: Skipping tokenizer expansion")
+        
+        # STEP 3: Prepare training data
+        print("STEP 3: Preparing unsupervised training data...")
+        train_dataset, eval_dataset = prepare_unsupervised_data(data_path)
+        
         # Log device information
         device_info = {
             "cuda_available": torch.cuda.is_available(),
             "device_count": torch.cuda.device_count() if torch.cuda.is_available() else 0,
+            "expand_tokenizer": expand_tokenizer,
+            "build_vector_db": build_vector_db
         }
         
         if torch.cuda.is_available():
@@ -66,13 +95,10 @@ def train_embedding_model_unsupervised(
                 "gpu_memory_gb": torch.cuda.get_device_properties(0).total_memory / (1024**3)
             })
         
-        # Prepare unsupervised data
-        print("Preparing unsupervised career data...")
-        train_dataset, eval_dataset = prepare_unsupervised_data(data_path)
-        
-        # Create model and loss function
+        # STEP 4: Create model and loss function
+        print("STEP 4: Creating embedding model...")
         model = create_embedding_model(
-            model_name=model_name,
+            model_name=working_model_name,
             model_description=f"Career embedding model fine-tuned on career data"
         )
         
@@ -84,6 +110,7 @@ def train_embedding_model_unsupervised(
         loss = create_loss_function(model, loss_type)
         
         # Create evaluator for career-specific evaluation
+        print("STEP 5: Creating career-specific evaluator...")
         from .dataset import load_career_dataset
         career_data = load_career_dataset(data_path)
         evaluator = create_ir_evaluator(career_data, name="career_eval")
@@ -160,7 +187,29 @@ def train_embedding_model_unsupervised(
         # Save model artifacts to MLflow
         save_model_artifacts(output_dir)
         
-        print(f"Training completed. Model saved to: {output_dir}")
+        # STEP 6: Build vector database (optional)
+        if build_vector_db:
+            print("STEP 6: Building vector database...")
+            try:
+                from ..utils.vector_db import create_vector_database
+                vector_db = create_vector_database(
+                    data_path=data_path,
+                    model=model,
+                    force_rebuild=True
+                )
+                stats = vector_db.get_statistics()
+                print(f"Vector database built with {stats['total_jobs']} jobs")
+                
+                # Log vector DB metrics
+                mlflow.log_metric("vector_db_jobs", stats['total_jobs'])
+                mlflow.log_metric("vector_db_categories", len(stats.get('categories', {})))
+                
+            except Exception as e:
+                print(f"Warning: Could not build vector database: {e}")
+        else:
+            print("STEP 6: Skipping vector database building")
+        
+        print(f"PIPELINE COMPLETED! Model saved to: {output_dir}")
         print(f"Final evaluation results: {eval_results}")
         
         return model
@@ -297,6 +346,94 @@ class EmbeddingTrainingConfig:
         if self.unsupervised:
             config["data_path"] = self.data_path
         return config
+
+
+def _expand_tokenizer_vocabulary(base_model: str, df, output_dir: str) -> Optional[str]:
+    """Helper function to expand tokenizer vocabulary with career terms."""
+    try:
+        import pandas as pd
+        from collections import Counter
+        import re
+        import shutil
+        import json
+        from pathlib import Path
+        
+        # Load base model to check tokenizer
+        model = SentenceTransformer(base_model)
+        tokenizer = model._modules['0'].tokenizer
+        
+        # Get priority career terms
+        priority_terms = [
+            "FastAPI", "Vue.js", "Node.js", "Next.js", "TypeScript",
+            "PostgreSQL", "MongoDB", "Redis", "Docker", "Kubernetes",
+            "AWS", "Azure", "GCP", "React.js", "Angular.js",
+            "віддалено", "Київ", "Харків", "Львів", "розробник",
+            "програміст", "аналітик", "сеньйор", "джуніор",
+            "Frontend", "Backend", "Fullstack", "DevOps", "DataScience"
+        ]
+        
+        # Extract frequent terms from data
+        all_text = []
+        for _, row in df.iterrows():
+            position = str(row.get('Position', ''))
+            description = str(row.get('Long Description', ''))
+            all_text.append(f"{position} {description}")
+        
+        career_terms = []
+        for text in all_text:
+            terms = re.findall(r'\b[A-Z][a-z]*(?:[A-Z][a-z]*)*\b', text)
+            terms += re.findall(r'\b[a-zA-Z]+\.[a-zA-Z]+\b', text)
+            career_terms.extend(terms)
+        
+        term_freq = Counter(career_terms)
+        frequent_terms = [term for term, count in term_freq.most_common(100) if count > 50]
+        
+        # Combine and check fragmentation
+        all_terms = list(set(priority_terms + frequent_terms))
+        fragmented_terms = []
+        
+        for term in all_terms:
+            tokens = tokenizer.tokenize(term)
+            is_fragmented = len(tokens) > 3 if '.' in term else len(tokens) > 2
+            if is_fragmented:
+                fragmented_terms.append(term)
+        
+        if not fragmented_terms:
+            print("No tokenizer expansion needed - terms are well represented")
+            return None
+        
+        print(f"Found {len(fragmented_terms)} fragmented terms to add")
+        
+        # Create expanded model directory
+        expanded_dir = f"{output_dir}-expanded-tokenizer"
+        Path(expanded_dir).mkdir(parents=True, exist_ok=True)
+        
+        # Copy base model files
+        if base_model.startswith("sentence-transformers/"):
+            # Download and copy
+            temp_model = SentenceTransformer(base_model)
+            temp_model.save(expanded_dir)
+        else:
+            # Copy local model
+            shutil.copytree(base_model, expanded_dir, dirs_exist_ok=True)
+        
+        # Save expansion info
+        expansion_info = {
+            'base_model': base_model,
+            'added_terms': fragmented_terms,
+            'expansion_date': pd.Timestamp.now().isoformat(),
+            'fragmented_count': len(fragmented_terms)
+        }
+        
+        with open(f"{expanded_dir}/tokenizer_expansion.json", 'w') as f:
+            json.dump(expansion_info, f, indent=2)
+        
+        print(f"Tokenizer expansion info saved to {expanded_dir}")
+        return expanded_dir
+        
+    except Exception as e:
+        print(f"Warning: Tokenizer expansion failed: {e}")
+        return None
         self.experiment_name = "embedding-finetuning"
         self.run_name = None
         

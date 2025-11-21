@@ -39,12 +39,26 @@ def main():
                        help="Use supervised learning with labeled pairs")
     parser.add_argument("--subset-size", type=int, default=100_000,
                        help="Subset size for training data (for supervised mode)")
+    parser.add_argument("--expand-tokenizer", action="store_true", default=True,
+                       help="Expand tokenizer vocabulary with career terms")
+    parser.add_argument("--build-vector-db", action="store_true", default=True,
+                       help="Build vector database after training")
+    parser.add_argument("--skip-tokenizer", action="store_true", default=False,
+                       help="Skip tokenizer expansion")
+    parser.add_argument("--skip-vector-db", action="store_true", default=False,
+                       help="Skip vector database building")
     
     args = parser.parse_args()
     
     # Set mode based on flags
     if args.supervised:
         args.unsupervised = False
+    
+    # Handle pipeline flags
+    if args.skip_tokenizer:
+        args.expand_tokenizer = False
+    if args.skip_vector_db:
+        args.build_vector_db = False
     
     # Set seed for reproducibility
     set_seed(args.seed)
@@ -61,7 +75,7 @@ def main():
             print(f"Error: Dataset file not found: {args.data_path}")
             return
             
-        print("Starting unsupervised training on career data...")
+        print("Starting complete career embedding pipeline...")
         model = train_embedding_model_unsupervised(
             data_path=args.data_path,
             model_name=args.model_name,
@@ -71,7 +85,9 @@ def main():
             learning_rate=args.learning_rate,
             loss_type=args.loss_type,
             experiment_name=args.experiment_name,
-            run_name=args.run_name
+            run_name=args.run_name,
+            expand_tokenizer=args.expand_tokenizer,
+            build_vector_db=args.build_vector_db
         )
     else:
         # Supervised training with labeled pairs
