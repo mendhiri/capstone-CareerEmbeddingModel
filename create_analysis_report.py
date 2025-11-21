@@ -25,6 +25,9 @@ from datetime import datetime
 import mlflow
 import mlflow.tracking
 
+
+logging.basicConfig(level=logging.INFO)
+logger = logging.getLogger(__name__)
 # Try to import UMAP, handle if not available
 try:
     import umap
@@ -32,9 +35,6 @@ try:
 except ImportError:
     UMAP_AVAILABLE = False
     logger.warning("UMAP not available. Install with: pip install umap-learn")
-
-logging.basicConfig(level=logging.INFO)
-logger = logging.getLogger(__name__)
 
 class CareerEmbeddingAnalyzer:
     """Comprehensive analysis and visualization for career embedding models"""
