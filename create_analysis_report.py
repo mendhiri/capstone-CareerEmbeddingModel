@@ -26,8 +26,18 @@ import mlflow
 import mlflow.tracking
 
 
+
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
+# Import evaluation metrics
+try:
+    from src.evaluation.metrics import CareerEmbeddingEvaluator
+    from run_embed_simcse import extract_job_category
+    EVALUATION_AVAILABLE = True
+except ImportError:
+    EVALUATION_AVAILABLE = False
+    logger.warning("Evaluation metrics not available - some features will be disabled")
+
 # Try to import UMAP, handle if not available
 try:
     import umap
@@ -43,7 +53,7 @@ class CareerEmbeddingAnalyzer:
         self,
         data_path: str = "src/data/raw/djinni.parquet",
         base_model_path: str = "sentence-transformers/all-MiniLM-L6-v2",
-        finetuned_model_path: str = "models/career-embedding",
+        finetuned_model_path: str = "models/career-embedding-simcse-v4",
         output_dir: str = "figure/analysis"
     ):
         self.data_path = data_path
@@ -64,6 +74,13 @@ class CareerEmbeddingAnalyzer:
         
         # Analysis results
         self.analysis_results = {}
+        self.evaluation_results = {}
+        
+        # Initialize evaluator if available
+        if EVALUATION_AVAILABLE:
+            self.evaluator = CareerEmbeddingEvaluator()
+        else:
+            self.evaluator = None
     
     def load_data(self):
         """Load and prepare career data"""
@@ -185,6 +202,13 @@ class CareerEmbeddingAnalyzer:
     
     def _plot_job_distribution(self):
         """Plot job position distribution"""
+        # Check if plot already exists
+        output_file = self.output_dir / "job_distribution.png"
+        if output_file.exists():
+            logger.info(f"Job distribution plot already exists at {output_file}, skipping...")
+            return
+            
+        logger.info("Generating job distribution plot...")
         # Categorize jobs
         categories = self._categorize_jobs(self.df['Position'])
         category_counts = pd.Series(categories).value_counts()
@@ -207,13 +231,19 @@ class CareerEmbeddingAnalyzer:
             font_size=12
         )
         
-        fig.write_html(self.output_dir / "job_distribution.html")
-        fig.write_image(self.output_dir / "job_distribution.png", width=1000, height=600)
+        fig.write_image(self.output_dir / "job_distribution.png", width=1200, height=600)
         
         return category_counts
     
     def _plot_company_distribution(self):
         """Plot top companies distribution"""
+        # Check if plot already exists
+        output_file = self.output_dir / "company_distribution.png"
+        if output_file.exists():
+            logger.info(f"Company distribution plot already exists at {output_file}, skipping...")
+            return
+            
+        logger.info("Generating company distribution plot...")
         company_counts = self.df['Company Name'].value_counts().head(20)
         
         fig = px.bar(
@@ -233,11 +263,17 @@ class CareerEmbeddingAnalyzer:
             font_size=12
         )
         
-        fig.write_html(self.output_dir / "company_distribution.html")
-        fig.write_image(self.output_dir / "company_distribution.png", width=1000, height=800)
+        fig.write_image(self.output_dir / "company_distribution.png", width=1200, height=600)
     
     def _plot_description_analysis(self):
         """Analyze job description characteristics"""
+        # Check if plot already exists
+        output_file = self.output_dir / "description_analysis.png"
+        if output_file.exists():
+            logger.info(f"Description analysis plot already exists at {output_file}, skipping...")
+            return
+            
+        logger.info("Generating description analysis plot...")
         # Calculate description lengths
         self.df['desc_length'] = self.df['Long Description'].str.len()
         self.df['desc_words'] = self.df['Long Description'].str.split().str.len()
@@ -293,11 +329,17 @@ class CareerEmbeddingAnalyzer:
             showlegend=False
         )
         
-        fig.write_html(self.output_dir / "description_analysis.html")
         fig.write_image(self.output_dir / "description_analysis.png", width=1200, height=800)
     
     def _plot_technology_stack(self):
         """Analyze technology stack mentions"""
+        # Check if plot already exists
+        output_file = self.output_dir / "technology_stack.png"
+        if output_file.exists():
+            logger.info(f"Technology stack plot already exists at {output_file}, skipping...")
+            return
+            
+        logger.info("Generating technology stack plot...")
         # Define technology categories
         tech_categories = {
             'Frontend': ['react', 'vue', 'angular', 'javascript', 'typescript', 'html', 'css'],
@@ -331,13 +373,19 @@ class CareerEmbeddingAnalyzer:
             font_size=12
         )
         
-        fig.write_html(self.output_dir / "technology_stack.html")
-        fig.write_image(self.output_dir / "technology_stack.png", width=800, height=600)
+        fig.write_image(self.output_dir / "technology_stack.png", width=1200, height=600)
         
         return tech_counts
     
     def _plot_geographic_distribution(self):
         """Analyze geographic distribution if location data is available"""
+        # Check if plot already exists
+        output_file = self.output_dir / "geographic_distribution.png"
+        if output_file.exists():
+            logger.info(f"Geographic distribution plot already exists at {output_file}, skipping...")
+            return
+            
+        logger.info("Generating geographic distribution plot...")
         # Extract city information from job descriptions or titles
         ukraine_cities = ['київ', 'харків', 'львів', 'одеса', 'дніпро', 'запоріжжя']
         other_locations = ['remote', 'віддалено', 'office', 'офіс']
@@ -370,11 +418,17 @@ class CareerEmbeddingAnalyzer:
                 xaxis_tickangle=-45
             )
             
-            fig.write_html(self.output_dir / "geographic_distribution.html")
-            fig.write_image(self.output_dir / "geographic_distribution.png", width=800, height=500)
+            fig.write_image(self.output_dir / "geographic_distribution.png", width=1200, height=600)
     
     def _plot_career_levels(self):
         """Analyze career levels distribution"""
+        # Check if plot already exists
+        output_file = self.output_dir / "career_levels.png"
+        if output_file.exists():
+            logger.info(f"Career levels plot already exists at {output_file}, skipping...")
+            return
+            
+        logger.info("Generating career levels plot...")
         levels = ['junior', 'middle', 'senior', 'lead', 'principal', 'intern', 'trainee']
         level_counts = {}
         
@@ -402,8 +456,7 @@ class CareerEmbeddingAnalyzer:
                 font_size=12
             )
             
-            fig.write_html(self.output_dir / "career_levels.html")
-            fig.write_image(self.output_dir / "career_levels.png", width=800, height=500)
+            fig.write_image(self.output_dir / "career_levels.png", width=1200, height=600)
     
     def generate_embeddings_comparison(self):
         """Generate embeddings for pre/post fine-tuning comparison"""
@@ -455,6 +508,13 @@ class CareerEmbeddingAnalyzer:
     
     def _plot_tsne_comparison(self, categories):
         """Create t-SNE comparison plots"""
+        # Check if plot already exists
+        output_file = self.output_dir / "tsne_comparison.png"
+        if output_file.exists():
+            logger.info(f"t-SNE plot already exists at {output_file}, skipping...")
+            return
+            
+        logger.info("Generating t-SNE visualization...")
         # Calculate t-SNE for both embeddings
         tsne = TSNE(n_components=2, random_state=42, perplexity=30)
         
@@ -468,22 +528,46 @@ class CareerEmbeddingAnalyzer:
             specs=[[{'type': 'scatter'}, {'type': 'scatter'}]]
         )
         
-        # Color map for categories
+        # Color map for categories with extended color palette and debugging
         unique_categories = list(set(categories))
-        colors = px.colors.qualitative.Set3[:len(unique_categories)]
+        print(f"DEBUG: Found {len(unique_categories)} unique categories: {unique_categories}")
+        
+        # Use multiple color palettes to ensure we have enough colors
+        all_colors = (
+            px.colors.qualitative.Set3 + 
+            px.colors.qualitative.Pastel + 
+            px.colors.qualitative.Set2 + 
+            px.colors.qualitative.Bold +
+            px.colors.qualitative.Dark2 +
+            px.colors.qualitative.Light24
+        )
+        
+        # Ensure we have enough colors for all categories
+        colors = all_colors[:len(unique_categories)]
+        if len(unique_categories) > len(colors):
+            # If we still don't have enough colors, generate additional ones
+            import random
+            random.seed(42)  # For reproducible colors
+            additional_colors = [f"rgb({random.randint(50,255)},{random.randint(50,255)},{random.randint(50,255)})" 
+                               for _ in range(len(unique_categories) - len(colors))]
+            colors.extend(additional_colors)
+        
         color_map = dict(zip(unique_categories, colors))
+        print(f"DEBUG: Created color map with {len(color_map)} entries")
         
         # Base model plot
         for i, category in enumerate(unique_categories):
             mask = [c == category for c in categories]
             if any(mask):
+                # Safe color access with fallback
+                category_color = color_map.get(category, f"rgb({(i*47)%255},{(i*73)%255},{(i*97)%255})")
                 fig.add_trace(
                     go.Scatter(
                         x=base_tsne[mask, 0],
                         y=base_tsne[mask, 1],
                         mode='markers',
                         name=f'{category} (Base)',
-                        marker=dict(color=color_map[category], size=6),
+                        marker=dict(color=category_color, size=6),
                         legendgroup=category
                     ),
                     row=1, col=1
@@ -493,13 +577,15 @@ class CareerEmbeddingAnalyzer:
         for i, category in enumerate(unique_categories):
             mask = [c == category for c in categories]
             if any(mask):
+                # Safe color access with fallback
+                category_color = color_map.get(category, f"rgb({(i*47)%255},{(i*73)%255},{(i*97)%255})")
                 fig.add_trace(
                     go.Scatter(
                         x=finetuned_tsne[mask, 0],
                         y=finetuned_tsne[mask, 1],
                         mode='markers',
                         name=f'{category} (Fine-tuned)',
-                        marker=dict(color=color_map[category], size=6),
+                        marker=dict(color=category_color, size=6),
                         legendgroup=category,
                         showlegend=False
                     ),
@@ -512,11 +598,17 @@ class CareerEmbeddingAnalyzer:
             title_font_size=16
         )
         
-        fig.write_html(self.output_dir / "tsne_comparison.html")
         fig.write_image(self.output_dir / "tsne_comparison.png", width=1200, height=600)
     
     def _plot_pca_comparison(self, categories):
         """Create PCA comparison plots"""
+        # Check if plot already exists
+        output_file = self.output_dir / "pca_comparison.png"
+        if output_file.exists():
+            logger.info(f"PCA plot already exists at {output_file}, skipping...")
+            return
+            
+        logger.info("Generating PCA visualization...")
         # Calculate PCA for both embeddings
         pca = PCA(n_components=2, random_state=42)
         
@@ -530,38 +622,61 @@ class CareerEmbeddingAnalyzer:
             specs=[[{'type': 'scatter'}, {'type': 'scatter'}]]
         )
         
-        # Color map for categories
+        # Color map for categories with extended color palette
         unique_categories = list(set(categories))
-        colors = px.colors.qualitative.Set3[:len(unique_categories)]
+        
+        # Use multiple color palettes to ensure we have enough colors
+        all_colors = (
+            px.colors.qualitative.Set3 + 
+            px.colors.qualitative.Pastel + 
+            px.colors.qualitative.Set2 + 
+            px.colors.qualitative.Bold +
+            px.colors.qualitative.Dark2
+        )
+        
+        # Ensure we have enough colors for all categories
+        colors = all_colors[:len(unique_categories)]
+        if len(unique_categories) > len(colors):
+            # If we still don't have enough colors, generate additional ones
+            import random
+            random.seed(42)  # For reproducible colors
+            additional_colors = [f"rgb({random.randint(50,255)},{random.randint(50,255)},{random.randint(50,255)})" 
+                               for _ in range(len(unique_categories) - len(colors))]
+            colors.extend(additional_colors)
+        
         color_map = dict(zip(unique_categories, colors))
         
         # Base model plot
-        for category in unique_categories:
+        for i, category in enumerate(unique_categories):
             mask = [c == category for c in categories]
             if any(mask):
+                # Safe color access with fallback
+                category_color = color_map.get(category, f"rgb({(i*47)%255},{(i*73)%255},{(i*97)%255})")
                 fig.add_trace(
                     go.Scatter(
                         x=base_pca[mask, 0],
                         y=base_pca[mask, 1],
                         mode='markers',
                         name=f'{category}',
-                        marker=dict(color=color_map[category], size=6),
+                        marker=dict(color=category_color, size=6),
                         legendgroup=category
                     ),
                     row=1, col=1
                 )
         
         # Fine-tuned model plot
-        for category in unique_categories:
+        for i, category in enumerate(unique_categories):
             mask = [c == category for c in categories]
             if any(mask):
+                # Safe color access with fallback
+                category_color = color_map.get(category, f"rgb({(i*47)%255},{(i*73)%255},{(i*97)%255})")
                 fig.add_trace(
                     go.Scatter(
                         x=finetuned_pca[mask, 0],
                         y=finetuned_pca[mask, 1],
                         mode='markers',
                         name=f'{category}',
-                        marker=dict(color=color_map[category], size=6),
+                        marker=dict(color=category_color, size=6),
                         legendgroup=category,
                         showlegend=False
                     ),
@@ -574,16 +689,22 @@ class CareerEmbeddingAnalyzer:
             title_font_size=16
         )
         
-        fig.write_html(self.output_dir / "pca_comparison.html")
         fig.write_image(self.output_dir / "pca_comparison.png", width=1200, height=600)
     
     def _plot_umap_comparison(self, categories):
         """Create UMAP comparison plots"""
+        # Check if plot already exists
+        output_file = self.output_dir / "umap_comparison.png"
+        if output_file.exists():
+            logger.info(f"UMAP plot already exists at {output_file}, skipping...")
+            return
+            
         if not UMAP_AVAILABLE:
             logger.warning("UMAP not available. Skipping UMAP visualization.")
             return
             
         try:
+            logger.info("Generating UMAP visualization...")
             # Calculate UMAP for both embeddings
             reducer = umap.UMAP(n_components=2, random_state=42)
             
@@ -597,38 +718,61 @@ class CareerEmbeddingAnalyzer:
                 specs=[[{'type': 'scatter'}, {'type': 'scatter'}]]
             )
             
-            # Color map for categories
+            # Color map for categories with extended color palette
             unique_categories = list(set(categories))
-            colors = px.colors.qualitative.Set3[:len(unique_categories)]
+            
+            # Use multiple color palettes to ensure we have enough colors
+            all_colors = (
+                px.colors.qualitative.Set3 + 
+                px.colors.qualitative.Pastel + 
+                px.colors.qualitative.Set2 + 
+                px.colors.qualitative.Bold +
+                px.colors.qualitative.Dark2
+            )
+            
+            # Ensure we have enough colors for all categories
+            colors = all_colors[:len(unique_categories)]
+            if len(unique_categories) > len(colors):
+                # If we still don't have enough colors, generate additional ones
+                import random
+                random.seed(42)  # For reproducible colors
+                additional_colors = [f"rgb({random.randint(50,255)},{random.randint(50,255)},{random.randint(50,255)})" 
+                                   for _ in range(len(unique_categories) - len(colors))]
+                colors.extend(additional_colors)
+            
             color_map = dict(zip(unique_categories, colors))
             
             # Base model plot
-            for category in unique_categories:
+            for i, category in enumerate(unique_categories):
                 mask = [c == category for c in categories]
                 if any(mask):
+                    # Safe color access with fallback
+                    category_color = color_map.get(category, f"rgb({(i*47)%255},{(i*73)%255},{(i*97)%255})")
                     fig.add_trace(
                         go.Scatter(
                             x=base_umap[mask, 0],
                             y=base_umap[mask, 1],
                             mode='markers',
                             name=f'{category}',
-                            marker=dict(color=color_map[category], size=6),
+                            marker=dict(color=category_color, size=6),
                             legendgroup=category
                         ),
                         row=1, col=1
                     )
             
             # Fine-tuned model plot
-            for category in unique_categories:
+            for i, category in enumerate(unique_categories):
                 mask = [c == category for c in categories]
                 if any(mask):
+                    # Safe color access with fallback
+                    category_color = color_map.get(category, f"rgb({(i*47)%255},{(i*73)%255},{(i*97)%255})")
                     fig.add_trace(
                         go.Scatter(
                             x=finetuned_umap[mask, 0],
                             y=finetuned_umap[mask, 1],
                             mode='markers',
                             name=f'{category}',
-                            marker=dict(color=color_map[category], size=6),
+                            marker=dict(color=category_color, size=6),
                             legendgroup=category,
                             showlegend=False
                         ),
@@ -641,7 +785,6 @@ class CareerEmbeddingAnalyzer:
                 title_font_size=16
             )
             
-            fig.write_html(self.output_dir / "umap_comparison.html")
             fig.write_image(self.output_dir / "umap_comparison.png", width=1200, height=600)
             
         except Exception as e:
@@ -649,6 +792,13 @@ class CareerEmbeddingAnalyzer:
     
     def _plot_similarity_analysis(self):
         """Analyze and plot embedding similarity improvements"""
+        # Check if plot already exists
+        output_file = self.output_dir / "similarity_analysis.png"
+        if output_file.exists():
+            logger.info(f"Similarity analysis plot already exists at {output_file}, skipping...")
+            return
+            
+        logger.info("Generating similarity analysis...")
         # Calculate intra-category similarity for both models
         categories = self._categorize_jobs(self.sample_jobs['Position'])
         unique_categories = list(set(categories))
@@ -712,8 +862,7 @@ class CareerEmbeddingAnalyzer:
             xaxis_tickangle=-45
         )
         
-        fig.write_html(self.output_dir / "similarity_analysis.html")
-        fig.write_image(self.output_dir / "similarity_analysis.png", width=1000, height=600)
+        fig.write_image(self.output_dir / "similarity_analysis.png", width=1200, height=600)
         
         # Store results
         self.analysis_results['similarity_analysis'] = {
@@ -795,119 +944,328 @@ class CareerEmbeddingAnalyzer:
                 font_size=12
             )
             
-            fig.write_html(self.output_dir / "tokenizer_expansion.html")
-            fig.write_image(self.output_dir / "tokenizer_expansion.png", width=800, height=600)
+            fig.write_image(self.output_dir / "tokenizer_expansion.png", width=1200, height=600)
     
     def generate_comprehensive_report(self):
-        """Generate comprehensive HTML report"""
-        logger.info("Generating comprehensive report...")
+        """Generate comprehensive analysis summary"""
+        logger.info("Generating comprehensive analysis summary...")
         
-        html_content = self._create_html_report()
+        # Save analysis results to JSON
+        summary = {
+            "dataset_info": {
+                "total_jobs": len(self.df),
+                "categories": dict(pd.Series(self._categorize_jobs(self.df['Position'])).value_counts()),
+                "top_companies": dict(self.df['Company Name'].value_counts().head(10)),
+                "avg_description_length": float(self.df['Long Description'].str.len().mean())
+            },
+            "analysis_timestamp": datetime.now().isoformat(),
+            "base_model": self.base_model_path,
+            "finetuned_model": self.finetuned_model_path if self.finetuned_model else None
+        }
         
-        with open(self.output_dir / "comprehensive_report.html", 'w', encoding='utf-8') as f:
-            f.write(html_content)
+        # Save summary to JSON
+        with open(self.output_dir / "analysis_summary.json", "w") as f:
+            json.dump(summary, f, indent=2)
         
-        logger.info(f"Comprehensive report saved to {self.output_dir / 'comprehensive_report.html'}")
+        logger.info(f"Analysis summary saved to {self.output_dir / 'analysis_summary.json'}")
     
-    def _create_html_report(self):
-        """Create comprehensive HTML report"""
-        return f"""
-        <!DOCTYPE html>
-        <html>
-        <head>
-            <title>Career Embedding Model Analysis Report</title>
-            <style>
-                body {{ font-family: Arial, sans-serif; margin: 40px; }}
-                h1, h2 {{ color: #333; }}
-                .section {{ margin-bottom: 40px; }}
-                .grid {{ display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }}
-                .card {{ border: 1px solid #ddd; padding: 20px; border-radius: 8px; }}
-                .stats {{ background-color: #f8f9fa; padding: 15px; border-radius: 5px; }}
-            </style>
-        </head>
-        <body>
-            <h1>Career Embedding Model Analysis Report</h1>
-            <p>Generated on: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}</p>
+    def evaluate_models_quantitatively(self):
+        """Evaluate models using comprehensive quantitative metrics."""
+        if not EVALUATION_AVAILABLE or not self.evaluator:
+            logger.warning("Quantitative evaluation not available - skipping metrics calculation")
+            return
+        
+        if not self.base_model or not self.finetuned_model:
+            logger.warning("Both base and fine-tuned models required for quantitative evaluation")
+            return
+        
+        logger.info("Starting comprehensive quantitative evaluation...")
+        
+        # Prepare evaluation data
+        sample_size = min(3000, len(self.df))  # Use reasonable sample for evaluation
+        eval_indices = np.random.choice(len(self.df), sample_size, replace=False, random_state=42)
+        
+        eval_texts = []
+        eval_categories = []
+        
+        for idx in eval_indices:
+            row = self.df.iloc[idx]
+            # Combine position and description for evaluation
+            text = f"{row['Position']} {row['Long Description']}"
+            eval_texts.append(text)
+            eval_categories.append(self._extract_job_category(text))
+        
+        logger.info(f"Evaluating models on {len(eval_texts)} samples")
+        
+        # Compare models
+        try:
+            comparison_results = self.evaluator.compare_models(
+                self.base_model, 
+                self.finetuned_model, 
+                eval_texts, 
+                eval_categories
+            )
             
-            <div class="section">
-                <h2>Executive Summary</h2>
-                <div class="stats">
-                    <p><strong>Dataset:</strong> {len(self.df)} job postings from Djinni</p>
-                    <p><strong>Base Model:</strong> {self.base_model_path}</p>
-                    <p><strong>Fine-tuned Model:</strong> {self.finetuned_model_path}</p>
-                    <p><strong>Analysis Date:</strong> {datetime.now().strftime('%Y-%m-%d')}</p>
-                </div>
-            </div>
+            self.evaluation_results = comparison_results
             
-            <div class="section">
-                <h2>Exploratory Data Analysis</h2>
-                <div class="grid">
-                    <div class="card">
-                        <h3>Job Distribution</h3>
-                        <iframe src="job_distribution.html" width="100%" height="400" frameborder="0"></iframe>
-                    </div>
-                    <div class="card">
-                        <h3>Technology Stack</h3>
-                        <iframe src="technology_stack.html" width="100%" height="400" frameborder="0"></iframe>
-                    </div>
-                </div>
-            </div>
+            # Log key metrics
+            self._log_evaluation_metrics(comparison_results)
             
-            <div class="section">
-                <h2>Model Comparison</h2>
-                <div class="card">
-                    <h3>t-SNE Visualization</h3>
-                    <iframe src="tsne_comparison.html" width="100%" height="600" frameborder="0"></iframe>
-                </div>
-                <div class="card">
-                    <h3>Similarity Analysis</h3>
-                    <iframe src="similarity_analysis.html" width="100%" height="600" frameborder="0"></iframe>
-                </div>
-            </div>
+            # Create evaluation visualizations
+            self._visualize_quantitative_metrics(comparison_results)
             
-            <div class="section">
-                <h2>Additional Analysis</h2>
-                <div class="grid">
-                    <div class="card">
-                        <h3>Company Distribution</h3>
-                        <iframe src="company_distribution.html" width="100%" height="400" frameborder="0"></iframe>
-                    </div>
-                    <div class="card">
-                        <h3>Description Analysis</h3>
-                        <iframe src="description_analysis.html" width="100%" height="400" frameborder="0"></iframe>
-                    </div>
-                </div>
-            </div>
-        </body>
-        </html>
-        """
+            logger.info("Quantitative evaluation completed successfully")
+            
+        except Exception as e:
+            logger.error(f"Quantitative evaluation failed: {e}")
+    
+    def _log_evaluation_metrics(self, results: Dict[str, Any]):
+        """Log key evaluation metrics."""
+        base_results = results['base_model_results']
+        ft_results = results['finetuned_model_results']
+        improvements = results['improvements']
+        
+        print("\n" + "="*60)
+        print("QUANTITATIVE EVALUATION RESULTS")
+        print("="*60)
+        
+        # STS Metrics
+        print("\n🧪 SEMANTIC TEXTUAL SIMILARITY (STS) METRICS:")
+        print(f"Spearman Correlation:")
+        print(f"  Base: {base_results['spearman_correlation']:.4f}")
+        print(f"  Fine-tuned: {ft_results['spearman_correlation']:.4f}")
+        print(f"  Improvement: {improvements.get('spearman_correlation_improvement_%', 0):.2f}%")
+        
+        print(f"\\nPearson Correlation:")
+        print(f"  Base: {base_results['pearson_correlation']:.4f}")
+        print(f"  Fine-tuned: {ft_results['pearson_correlation']:.4f}")
+        print(f"  Improvement: {improvements.get('pearson_correlation_improvement_%', 0):.2f}%")
+        
+        # Retrieval Metrics
+        print(f"\\n🎯 RETRIEVAL QUALITY (CBF) METRICS:")
+        print(f"Cosine Similarity Gap:")
+        print(f"  Base: {base_results['cosine_similarity_gap']:.4f}")
+        print(f"  Fine-tuned: {ft_results['cosine_similarity_gap']:.4f}")
+        print(f"  Improvement: {improvements.get('cosine_similarity_gap_improvement_%', 0):.2f}%")
+        
+        print(f"\\nMean Reciprocal Rank (MRR):")
+        print(f"  Base: {base_results['mrr']:.4f}")
+        print(f"  Fine-tuned: {ft_results['mrr']:.4f}")
+        print(f"  Improvement: {improvements.get('mrr_improvement_%', 0):.2f}%")
+        
+        print(f"\\nHit Rate@5:")
+        print(f"  Base: {base_results['hit_rate@5']:.4f}")
+        print(f"  Fine-tuned: {ft_results['hit_rate@5']:.4f}")
+        print(f"  Improvement: {improvements.get('hit_rate@5_improvement_%', 0):.2f}%")
+        
+        print(f"\\nAUC (ROC-AUC for retrieval):")
+        print(f"  Base: {base_results['auc']:.4f}")
+        print(f"  Fine-tuned: {ft_results['auc']:.4f}")
+        print(f"  Improvement: {improvements.get('auc_improvement_%', 0):.2f}%")
+        
+        # Overall summary
+        summary = results['comparison_summary']
+        print(f"\\n📊 OVERALL PERFORMANCE:")
+        print(f"Improved metrics: {summary['improved_metrics']}")
+        print(f"Degraded metrics: {summary['degraded_metrics']}")
+        print(f"Overall improvement: {summary['overall_improvement']:.2f}%")
+        print("="*60)
+        
+        # Save detailed results
+        results_file = self.output_dir / "quantitative_evaluation_results.json"
+        with open(results_file, 'w') as f:
+            json.dump(results, f, indent=2)
+        logger.info(f"Detailed results saved to {results_file}")
+    
+    def _visualize_quantitative_metrics(self, results: Dict[str, Any]):
+        """Create visualizations for quantitative metrics."""
+        # Check if plots already exist
+        comparison_file = self.output_dir / "quantitative_metrics_comparison.png"
+        improvement_file = self.output_dir / "model_improvement_summary.png"
+        
+        if comparison_file.exists() and improvement_file.exists():
+            logger.info(f"Quantitative metrics plots already exist, skipping...")
+            return
+            
+        logger.info("Generating quantitative metrics visualizations...")
+        base_results = results['base_model_results']
+        ft_results = results['finetuned_model_results']
+        improvements = results['improvements']
+        
+        # Key metrics to visualize
+        metrics_info = {
+            'spearman_correlation': {'title': 'Spearman Correlation', 'higher_better': True},
+            'pearson_correlation': {'title': 'Pearson Correlation', 'higher_better': True},
+            'cosine_similarity_gap': {'title': 'Cosine Similarity Gap', 'higher_better': True},
+            'mrr': {'title': 'Mean Reciprocal Rank (MRR)', 'higher_better': True},
+            'hit_rate@5': {'title': 'Hit Rate@5', 'higher_better': True},
+            'auc': {'title': 'AUC (ROC-AUC)', 'higher_better': True}
+        }
+        
+        # Create comparison chart
+        fig = make_subplots(
+            rows=2, cols=3,
+            subplot_titles=[info['title'] for info in metrics_info.values()],
+            specs=[[{"type": "bar"} for _ in range(3)] for _ in range(2)]
+        )
+        
+        row_col_positions = [(1, 1), (1, 2), (1, 3), (2, 1), (2, 2), (2, 3)]
+        
+        for i, (metric, info) in enumerate(metrics_info.items()):
+            if i < len(row_col_positions):
+                row, col = row_col_positions[i]
+                
+                base_val = base_results.get(metric, 0)
+                ft_val = ft_results.get(metric, 0)
+                
+                # Add bars
+                fig.add_trace(
+                    go.Bar(
+                        x=['Base Model', 'Fine-tuned Model'],
+                        y=[base_val, ft_val],
+                        name=info['title'],
+                        showlegend=False,
+                        marker_color=['lightblue', 'darkblue'],
+                        text=[f'{base_val:.3f}', f'{ft_val:.3f}'],
+                        textposition='auto'
+                    ),
+                    row=row, col=col
+                )
+                
+                # Add improvement annotation
+                improvement = improvements.get(f'{metric}_improvement_%', 0)
+                color = 'green' if improvement > 0 else 'red'
+                arrow = '↗' if improvement > 0 else '↘'
+                
+                fig.add_annotation(
+                    x=1, y=max(base_val, ft_val) * 1.1,
+                    text=f'{arrow} {improvement:+.1f}%',
+                    showarrow=False,
+                    font=dict(color=color, size=12),
+                    row=row, col=col
+                )
+        
+        fig.update_layout(
+            title_text="Quantitative Model Comparison: Base vs Fine-tuned",
+            title_font_size=16,
+            height=800,
+            showlegend=False
+        )
+        
+        fig.write_image(self.output_dir / "quantitative_metrics_comparison.png", width=1200, height=800)
+        
+        # Create improvement summary chart
+        improvement_metrics = {}
+        for metric in metrics_info.keys():
+            improvement_key = f'{metric}_improvement_%'
+            if improvement_key in improvements:
+                improvement_metrics[metrics_info[metric]['title']] = improvements[improvement_key]
+        
+        if improvement_metrics:
+            fig_improvement = go.Figure()
+            
+            metric_names = list(improvement_metrics.keys())
+            improvement_values = list(improvement_metrics.values())
+            
+            colors = ['green' if val > 0 else 'red' for val in improvement_values]
+            
+            fig_improvement.add_trace(
+                go.Bar(
+                    x=metric_names,
+                    y=improvement_values,
+                    marker_color=colors,
+                    text=[f'{val:+.1f}%' for val in improvement_values],
+                    textposition='auto'
+                )
+            )
+            
+            fig_improvement.update_layout(
+                title='Model Improvement Summary (% Change)',
+                xaxis_title='Metrics',
+                yaxis_title='Improvement (%)',
+                title_font_size=16,
+                height=500,
+                xaxis_tickangle=-45
+            )
+            
+            fig_improvement.add_hline(y=0, line_dash="dash", line_color="black")
+            
+            fig_improvement.write_image(self.output_dir / "model_improvement_summary.png", width=1200, height=500)
     
     def _categorize_jobs(self, positions):
-        """Categorize job positions"""
+        """Categorize job positions using improved MECE categorization"""
         categories = []
         for position in positions:
-            pos_lower = str(position).lower()
-            
-            if any(word in pos_lower for word in ["data", "analyst", "science", "scientist"]):
-                categories.append("Data Science")
-            elif any(word in pos_lower for word in ["backend", "server", "api"]):
-                categories.append("Backend")
-            elif any(word in pos_lower for word in ["frontend", "react", "vue", "angular", "ui", "ux"]):
-                categories.append("Frontend")
-            elif any(word in pos_lower for word in ["full", "fullstack", "full-stack"]):
-                categories.append("Full Stack")
-            elif any(word in pos_lower for word in ["devops", "infrastructure", "cloud", "deploy"]):
-                categories.append("DevOps")
-            elif any(word in pos_lower for word in ["mobile", "android", "ios", "flutter", "react native"]):
-                categories.append("Mobile")
-            elif any(word in pos_lower for word in ["ml", "machine learning", "ai", "artificial intelligence"]):
-                categories.append("ML/AI")
-            elif any(word in pos_lower for word in ["qa", "test", "quality"]):
-                categories.append("QA")
-            else:
-                categories.append("Other")
-        
+            categories.append(self._extract_job_category(str(position)))
         return categories
+    
+    def _extract_job_category(self, text):
+        """Extract job category using improved MECE categorization - same as training"""
+        text_lower = str(text).lower()
+        
+        # Improved MECE categories with better coverage
+        # Order matters - more specific patterns first
+        categories = {
+            # Specific programming languages/frameworks (check first for specificity)
+            'Java Ecosystem': ['java engineer', 'java developer', 'scala developer', 'scala engineer', 'spring', 'hibernate'],
+            'C++ Ecosystem': ['c++', 'c/c++', 'cpp', 'c++ engineer', 'c++ developer'],
+            'Golang': ['golang', 'go developer', 'go engineer'],
+            '.NET/C#': ['.net', 'c#', 'asp.net', 'dotnet'],
+            
+            # Web specialized roles
+            'Web Specialized': ['web analyst', 'web ui', 'mern stack', 'mean stack', 'lamp stack', 'pixijs'],
+            
+            # Core development categories
+            'Frontend': ['frontend', 'front-end', 'front end', 'react', 'vue', 'angular', 'javascript', 'typescript'],
+            'Backend': ['backend', 'back-end', 'back end', 'python developer', 'node', 'api developer', 'server'],
+            'Full Stack': ['full stack', 'fullstack', 'full-stack'],
+            'Mobile': ['android', 'ios', 'mobile', 'flutter', 'react native', 'swift', 'kotlin'],
+            
+            # Infrastructure & Operations
+            'DevOps': ['devops', 'infrastructure', 'kubernetes', 'docker', 'aws', 'cloud', 'system reliability'],
+            'Database': ['database', 'db engineer', 'sql', 'bi developer', 'dba', 'database administrator'],
+            'Architecture': ['architect', 'solutions architect', 'system architect', 'software architect', 'enterprise architect'],
+            
+            # Quality & Testing
+            'QA': ['qa', 'quality assurance', 'test', 'automation qa', 'manual qa', 'aqa'],
+            
+            # Data & Analytics
+            'Data Science': ['data scientist', 'data analyst', 'data engineer', 'machine learning', 'ml engineer', 'analytics', 'big data'],
+            
+            # Design & UX
+            'Design': ['ui/ux', 'designer', 'design', 'graphic designer', 'ux designer', 'ui designer'],
+            
+            # Management & Leadership
+            'Management': ['project manager', 'product manager', 'team lead', 'head of', 'director', 'cto', 'ceo', 'delivery manager', 'product owner'],
+            
+            # Business & Analysis
+            'Business': ['business analyst', 'business development', 'account manager', 'sales', 'analyst relations', 'finance specialist', 'finance analyst'],
+            
+            # Marketing & Growth
+            'Marketing': ['marketing', 'seo specialist', 'ppc manager', 'seo', 'digital marketing', 'content marketing', 'lead generator'],
+            
+            # HR & Recruiting
+            'HR/Recruiting': ['hr', 'recruiter', 'recruiting', 'human resources', 'hr generalist', 'hr brand'],
+            
+            # Security
+            'Security': ['security', 'cybersecurity', 'penetration test', 'information security'],
+            
+            # Gaming
+            'Game Development': ['game developer', 'unity', 'unreal', 'game designer'],
+            
+            # Content & Writing
+            'Content': ['content writer', 'technical writer', 'content', 'copywriter'],
+            
+            # Other Technical Support
+            'Other Tech': ['system administrator', 'network', 'support', 'it researcher']
+        }
+        
+        # Find first matching category (order ensures MECE property)
+        for category, keywords in categories.items():
+            if any(keyword in text_lower for keyword in keywords):
+                return category
+        
+        return 'Other'
     
     def run_complete_analysis(self):
         """Run complete analysis pipeline"""
@@ -923,6 +1281,10 @@ class CareerEmbeddingAnalyzer:
             
             # Step 3: Generate embeddings and create comparison visualizations
             self.create_embedding_comparison()
+            
+            # Step 3.5: Run comprehensive quantitative evaluation
+            if EVALUATION_AVAILABLE:
+                self.evaluate_models_quantitatively()
             
             # Step 4: Save embeddings for future use
             self.save_embeddings_for_future_use()
@@ -945,7 +1307,7 @@ def main():
     """Main function to run analysis"""
     
     # Check if fine-tuned model exists
-    finetuned_path = "models/career-embedding"
+    finetuned_path = "models/career-embedding-simcse-v4"
     if not Path(finetuned_path).exists():
         logger.warning(f"Fine-tuned model not found at {finetuned_path}")
         logger.info("Will only create EDA visualizations and skip embedding comparison")

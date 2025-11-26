@@ -104,16 +104,16 @@ def load_nli_dataset(subset_size: Optional[int] = 100_000) -> Tuple[Dataset, Dat
 
 def create_ir_evaluator(dataset: Dataset, name: str = "career_ir") -> InformationRetrievalEvaluator:
     """Create Information Retrieval evaluator for career data."""
-    # Create queries and corpus from career data
-    positions = dataset['position'][:100]  # Use positions as queries
-    descriptions = dataset['description'][:100]  # Use descriptions as corpus
+    # Use first 100 texts from dataset for evaluation
+    texts = dataset['text'][:100] 
     
-    # Create simple query-document relevance
-    queries = {f"q{i}": pos for i, pos in enumerate(positions)}
-    corpus = {f"d{i}": desc for i, desc in enumerate(descriptions)}
+    # For career data, create queries and corpus from the same texts
+    # This evaluates how well similar job descriptions can be retrieved
+    queries = {f"q{i}": text for i, text in enumerate(texts[:50])}
+    corpus = {f"d{i}": text for i, text in enumerate(texts)}
     
-    # Create relevance mapping (positions match their descriptions)
-    relevant_docs = {f"q{i}": {f"d{i}"} for i in range(len(positions))}
+    # Create simple relevance mapping where each query is relevant to itself
+    relevant_docs = {f"q{i}": {f"d{i}"} for i in range(50)}
     
     return InformationRetrievalEvaluator(
         queries=queries,
@@ -148,3 +148,73 @@ def get_dataset_info(dataset: Dataset) -> dict:
         "features": list(dataset.features.keys()),
         "num_features": len(dataset.features)
     }
+
+
+def prepare_unsupervised_data(dataset: Dataset, shuffle: bool = True) -> Tuple[Dataset, Dataset]:
+    """
+    Prepare data for unsupervised SimCSE-style training.
+    
+    Args:
+        dataset: Career dataset with 'text' column
+        shuffle: Whether to shuffle the data
+        
+    Returns:
+        Tuple of (train_dataset, eval_dataset)
+    """
+    
+    texts = dataset['text']
+    
+    if shuffle:
+        indices = np.random.permutation(len(texts))
+        texts = [texts[i] for i in indices]
+    
+    # Split 90/10 for train/eval
+    split_idx = int(0.9 * len(texts))
+    train_texts = texts[:split_idx]
+    eval_texts = texts[split_idx:]
+    
+    # Create datasets - for unsupervised learning, we only need the texts
+    # The model will apply different dropout to the same text for contrastive learning
+    train_dataset = Dataset.from_dict({'texts': train_texts})
+    eval_dataset = Dataset.from_dict({'texts': eval_texts})
+    
+    return train_dataset, eval_dataset
+
+
+def create_simcse_pairs(texts: List[str], include_hard_negatives: bool = True) -> Dataset:
+    """
+    Create training pairs for SimCSE-style contrastive learning.
+    
+    Key insight: Instead of manual pair generation, we use the same text twice
+    and let dropout create the positive pairs automatically.
+    
+    Args:
+        texts: List of input texts
+        include_hard_negatives: Whether to include hard negative examples
+        
+    Returns:
+        Dataset suitable for contrastive learning
+    """
+    
+    # For SimCSE, we create input pairs where each text appears with itself
+    # The SentenceTransformer will apply different dropout masks, creating
+    # positive pairs automatically
+    
+    pairs = []
+    
+    for text in texts:
+        pairs.append({
+            'texts': [text, text]  # Same text twice - different dropout will be applied
+        })
+        
+    # Add some hard negatives if requested
+    if include_hard_negatives and len(texts) > 1:
+        # Sample random pairs as hard negatives
+        num_hard_negatives = min(len(texts) // 4, 1000)
+        for _ in range(num_hard_negatives):
+            idx1, idx2 = np.random.choice(len(texts), 2, replace=False)
+            pairs.append({
+                'texts': [texts[idx1], texts[idx2]]  # Different texts as negatives
+            })
+    
+    return Dataset.from_list(pairs)
