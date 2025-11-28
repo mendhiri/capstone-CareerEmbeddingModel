@@ -40,7 +40,7 @@ def load_model():
     logger.info("🚀 Loading career embedding model...")
     
     # Try to load fine-tuned model first
-    model_path = "models/career-embedding"
+    model_path = "models/career-embedding-simcse-v4"
     
     if os.path.exists(model_path):
         try:

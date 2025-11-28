@@ -24,15 +24,17 @@ import logging
 from datetime import datetime
 import mlflow
 import mlflow.tracking
+import sys
+import os
 
-
+sys.path.append(str(Path(__file__).parent))
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 # Import evaluation metrics
 try:
+    from scripts.run_embed_simcse import extract_job_category
     from src.evaluation.metrics import CareerEmbeddingEvaluator
-    from run_embed_simcse import extract_job_category
     EVALUATION_AVAILABLE = True
 except ImportError:
     EVALUATION_AVAILABLE = False
