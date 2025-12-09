@@ -1,220 +1,210 @@
-"""Dataset utilities for embedding training."""
-from datasets import load_dataset, Dataset
-from sentence_transformers.evaluation import InformationRetrievalEvaluator
-from typing import Tuple, Optional, List
+"""
+Dataset handling and stratified data splitting for career embedding research.
+Implements stratified splits by Primary Keyword and contrastive pair generation.
+"""
+
 import pandas as pd
-import os
 import numpy as np
 from sklearn.model_selection import train_test_split
+from typing import Tuple, List, Dict, Any
+import pickle
+import os
+from pathlib import Path
 
 
-def load_career_dataset(file_path: str = "src/data/raw/djinni.parquet") -> Dataset:
-    """Load career dataset from parquet file."""
-    if not os.path.exists(file_path):
-        raise FileNotFoundError(f"Dataset file not found: {file_path}")
+class CareerDatasetProcessor:
+    """Process Djinni dataset for semantic structure analysis."""
+    
+    def __init__(self, data_path: str, min_words: int = 20, max_tokens: int = 512):
+        self.data_path = data_path
+        self.min_words = min_words
+        self.max_tokens = max_tokens
         
-    df = pd.read_parquet(file_path)
+    def load_and_preprocess(self) -> pd.DataFrame:
+        """Load and preprocess Djinni dataset."""
+        # Load data
+        df = pd.read_parquet(self.data_path)
+        
+        # Filter English only
+        df = df[df['Long Description_lang'] == 'en'].copy()
+        
+        # Remove duplicates
+        df = df.drop_duplicates(subset=['Position', 'Company Name', 'Long Description'])
+        
+        # Filter by description length
+        df['word_count'] = df['Long Description'].str.split().str.len()
+        df = df[df['word_count'] >= self.min_words]
+        
+        # Text normalization (light)
+        df['Position'] = df['Position'].str.strip()
+        df['Long Description'] = df['Long Description'].str.strip()
+        
+        # Truncate to max tokens (approximate)
+        df['Long Description'] = df['Long Description'].str[:self.max_tokens * 4]  # rough estimation
+        
+        return df[['Position', 'Long Description', 'Primary Keyword', 'Company Name']].reset_index(drop=True)
     
-    # Clean and prepare text data
-    df['text'] = df['Position'] + " - " + df['Long Description'].fillna('')
-    df['position'] = df['Position'].fillna('')
-    df['description'] = df['Long Description'].fillna('')
+    def create_stratified_splits(self, df: pd.DataFrame, 
+                               train_ratio: float = 0.8,
+                               val_ratio: float = 0.1,
+                               min_samples_per_class: int = 10) -> Tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
+        """Create stratified train/val/test splits by Primary Keyword."""
+        
+        # Filter categories with insufficient samples
+        keyword_counts = df['Primary Keyword'].value_counts()
+        valid_keywords = keyword_counts[keyword_counts >= min_samples_per_class].index
+        
+        print(f"Original categories: {len(keyword_counts)}")
+        print(f"Categories with >={min_samples_per_class} samples: {len(valid_keywords)}")
+        print(f"Data retention: {len(df[df['Primary Keyword'].isin(valid_keywords)])} / {len(df)} records")
+        
+        # Filter dataset to keep only categories with sufficient samples
+        df_filtered = df[df['Primary Keyword'].isin(valid_keywords)].copy()
+        
+        if len(df_filtered) == 0:
+            raise ValueError(f"No categories have >= {min_samples_per_class} samples")
+        
+        # First split: train vs temp (val+test)
+        train_df, temp_df = train_test_split(
+            df_filtered,
+            train_size=train_ratio,
+            stratify=df_filtered['Primary Keyword'],
+            random_state=42
+        )
+        
+        # Second split: val vs test from temp
+        val_size = val_ratio / (1 - train_ratio)  # Adjust for remaining data
+        val_df, test_df = train_test_split(
+            temp_df,
+            train_size=val_size,
+            stratify=temp_df['Primary Keyword'],
+            random_state=42
+        )
+        
+        return train_df.reset_index(drop=True), val_df.reset_index(drop=True), test_df.reset_index(drop=True)
     
-    # Remove very short or very long texts
-    df = df[(df['text'].str.len() > 20) & (df['text'].str.len() < 2000)]
+    def generate_contrastive_pairs(self, df: pd.DataFrame) -> List[Tuple[str, str, int]]:
+        """Generate positive and negative pairs for contrastive learning."""
+        pairs = []
+        
+        # Positive pairs: same job (Position, Long Description)
+        for _, row in df.iterrows():
+            pairs.append((row['Position'], row['Long Description'], 1))
+        
+        # Positive pairs: same Primary Keyword
+        grouped = df.groupby('Primary Keyword')
+        for keyword, group in grouped:
+            if len(group) > 1:
+                descriptions = group['Long Description'].tolist()
+                for i, desc1 in enumerate(descriptions):
+                    for j, desc2 in enumerate(descriptions[i+1:], i+1):
+                        pairs.append((desc1, desc2, 1))
+        
+        # Negative pairs: different Primary Keywords
+        keywords = df['Primary Keyword'].unique()
+        for i, kw1 in enumerate(keywords):
+            for kw2 in keywords[i+1:]:
+                group1 = df[df['Primary Keyword'] == kw1].sample(min(5, len(df[df['Primary Keyword'] == kw1])))
+                group2 = df[df['Primary Keyword'] == kw2].sample(min(5, len(df[df['Primary Keyword'] == kw2])))
+                
+                for _, row1 in group1.iterrows():
+                    for _, row2 in group2.iterrows():
+                        pairs.append((row1['Long Description'], row2['Long Description'], 0))
+        
+        return pairs
     
-    # Create dataset with relevant fields
-    dataset_dict = {
-        'text': df['text'].tolist(),
-        'position': df['position'].tolist(), 
-        'description': df['description'].tolist(),
-        'company': df['Company Name'].fillna('').tolist(),
-        'keywords': df['Primary Keyword'].fillna('').tolist(),
-    }
-    
-    return Dataset.from_dict(dataset_dict)
+    def save_splits(self, train_df: pd.DataFrame, val_df: pd.DataFrame, test_df: pd.DataFrame, 
+                   output_dir: str = "src/data/processed"):
+        """Save the processed splits to disk."""
+        os.makedirs(output_dir, exist_ok=True)
+        
+        train_df.to_pickle(os.path.join(output_dir, "train_split.pkl"))
+        val_df.to_pickle(os.path.join(output_dir, "val_split.pkl"))
+        test_df.to_pickle(os.path.join(output_dir, "test_split.pkl"))
+        
+        print(f"Saved splits to {output_dir}")
+        print(f"Train: {len(train_df)} samples")
+        print(f"Val: {len(val_df)} samples") 
+        print(f"Test: {len(test_df)} samples")
 
 
-def create_training_pairs(dataset: Dataset, num_pairs: int = 50000) -> Dataset:
-    """Create training pairs for unsupervised learning."""
-    texts = dataset['text']
-    positions = dataset['position']
+class CrossDomainDataProcessor:
+    """Process IPB course data for cross-domain analysis."""
     
-    # Create positive pairs (same position type or similar keywords)
-    positive_pairs = []
-    negative_pairs = []
+    def __init__(self, course_data_path: str):
+        self.course_data_path = course_data_path
     
-    # Group by position keywords for positive pairs
-    position_groups = {}
-    for i, pos in enumerate(positions):
-        # Extract key terms from position
-        key_terms = set(pos.lower().split()[:3])  # First 3 words as key terms
-        key = frozenset(key_terms)
-        if key not in position_groups:
-            position_groups[key] = []
-        position_groups[key].append(i)
+    def load_and_preprocess_courses(self) -> pd.DataFrame:
+        """Load and preprocess IPB course descriptions."""
+        try:
+            df = pd.read_csv(self.course_data_path, encoding='utf-8')
+        except UnicodeDecodeError:
+            # Try with latin-1 encoding if utf-8 fails
+            df = pd.read_csv(self.course_data_path, encoding='latin-1')
+        
+        # Combine course name and description for embedding
+        df['course_text'] = df['Nama Mata Kuliah'] + ": " + df['Deskripsi'].fillna("")
+        
+        return df[['Departemen', 'Nama Mata Kuliah', 'Semester', 'Kategori Mata Kuliah', 'Deskripsi', 'course_text']]
     
-    # Generate positive pairs within same position groups
-    for group_indices in position_groups.values():
-        if len(group_indices) > 1:
-            for i in range(min(len(group_indices), 10)):  # Max 10 per group
-                for j in range(i + 1, min(len(group_indices), 10)):
-                    positive_pairs.append({
-                        'sentence1': texts[group_indices[i]],
-                        'sentence2': texts[group_indices[j]],
-                        'label': 1
-                    })
-    
-    # Generate negative pairs from different position groups
-    group_list = list(position_groups.values())
-    for i in range(min(len(group_list), 100)):
-        for j in range(i + 1, min(len(group_list), 100)):
-            if len(group_list[i]) > 0 and len(group_list[j]) > 0:
-                idx1 = np.random.choice(group_list[i])
-                idx2 = np.random.choice(group_list[j])
-                negative_pairs.append({
-                    'sentence1': texts[idx1],
-                    'sentence2': texts[idx2], 
-                    'label': 0
+    def create_cross_domain_pairs(self, course_df: pd.DataFrame, job_df: pd.DataFrame) -> pd.DataFrame:
+        """Create course-job pairs for cross-domain evaluation."""
+        # This will be used for semantic alignment analysis
+        pairs = []
+        
+        for _, course in course_df.iterrows():
+            for _, job in job_df.sample(min(10, len(job_df))).iterrows():
+                pairs.append({
+                    'course_name': course['Nama Mata Kuliah'],
+                    'course_description': course['Deskripsi'],
+                    'course_text': course['course_text'],
+                    'job_position': job['Position'],
+                    'job_description': job['Long Description'],
+                    'job_keyword': job['Primary Keyword']
                 })
-    
-    # Combine and limit pairs
-    all_pairs = positive_pairs + negative_pairs
-    if len(all_pairs) > num_pairs:
-        selected_pairs = np.random.choice(len(all_pairs), num_pairs, replace=False)
-        all_pairs = [all_pairs[i] for i in selected_pairs]
-    
-    return Dataset.from_list(all_pairs)
-
-
-def load_nli_dataset(subset_size: Optional[int] = 100_000) -> Tuple[Dataset, Dataset, Dataset]:
-    """Load All-NLI dataset for triplet training (fallback option)."""
-    dataset = load_dataset("sentence-transformers/all-nli", "triplet")
-    
-    if subset_size:
-        train_dataset = dataset["train"].select(range(min(subset_size, len(dataset["train"]))))
-    else:
-        train_dataset = dataset["train"]
         
-    eval_dataset = dataset["dev"]
-    test_dataset = dataset["test"]
+        return pd.DataFrame(pairs)
     
-    return train_dataset, eval_dataset, test_dataset
+    def save_cross_domain_data(self, cross_domain_df: pd.DataFrame, 
+                             output_dir: str = "src/data/processed"):
+        """Save cross-domain data for analysis."""
+        os.makedirs(output_dir, exist_ok=True)
+        cross_domain_df.to_pickle(os.path.join(output_dir, "cross_domain_data.pkl"))
+        print(f"Saved cross-domain data: {len(cross_domain_df)} pairs")
 
 
-def create_ir_evaluator(dataset: Dataset, name: str = "career_ir") -> InformationRetrievalEvaluator:
-    """Create Information Retrieval evaluator for career data."""
-    # Use first 100 texts from dataset for evaluation
-    texts = dataset['text'][:100] 
+def prepare_research_data(djinni_path: str, course_path: str, force_regenerate: bool = False):
+    """Main function to prepare all research data."""
+    processed_dir = "src/data/processed"
     
-    # For career data, create queries and corpus from the same texts
-    # This evaluates how well similar job descriptions can be retrieved
-    queries = {f"q{i}": text for i, text in enumerate(texts[:50])}
-    corpus = {f"d{i}": text for i, text in enumerate(texts)}
+    # Check if already processed
+    if not force_regenerate and all(os.path.exists(os.path.join(processed_dir, f)) 
+                                   for f in ["train_split.pkl", "val_split.pkl", "test_split.pkl"]):
+        print("Processed data already exists. Use force_regenerate=True to regenerate.")
+        return
     
-    # Create simple relevance mapping where each query is relevant to itself
-    relevant_docs = {f"q{i}": {f"d{i}"} for i in range(50)}
+    # Process career data
+    print("Processing Djinni career dataset...")
+    career_processor = CareerDatasetProcessor(djinni_path)
+    df = career_processor.load_and_preprocess()
     
-    return InformationRetrievalEvaluator(
-        queries=queries,
-        corpus=corpus, 
-        relevant_docs=relevant_docs,
-        name=name
+    train_df, val_df, test_df = career_processor.create_stratified_splits(df)
+    career_processor.save_splits(train_df, val_df, test_df)
+    
+    # Process cross-domain data
+    print("Processing cross-domain data...")
+    cross_processor = CrossDomainDataProcessor(course_path)
+    course_df = cross_processor.load_and_preprocess_courses()
+    
+    cross_domain_df = cross_processor.create_cross_domain_pairs(course_df, test_df)
+    cross_processor.save_cross_domain_data(cross_domain_df)
+    
+    print("Data preparation complete!")
+
+
+if __name__ == "__main__":
+    prepare_research_data(
+        djinni_path="src/data/raw/djinni.parquet",
+        course_path="src/data/raw/ipb_mk.csv",
+        force_regenerate=True
     )
-
-
-def prepare_unsupervised_data(data_path: str = "src/data/raw/djinni.parquet") -> Tuple[Dataset, Dataset]:
-    """Prepare unsupervised training data from career dataset."""
-    print("Loading career dataset...")
-    career_data = load_career_dataset(data_path)
-    print(f"Loaded {len(career_data)} career records")
-    
-    print("Creating training pairs...")
-    pairs_data = create_training_pairs(career_data, num_pairs=10000)
-    print(f"Created {len(pairs_data)} training pairs")
-    
-    # Split into train/eval
-    train_size = int(0.8 * len(pairs_data))
-    train_data = pairs_data.select(range(train_size))
-    eval_data = pairs_data.select(range(train_size, len(pairs_data)))
-    
-    return train_data, eval_data
-
-
-def get_dataset_info(dataset: Dataset) -> dict:
-    """Get dataset information for logging."""
-    return {
-        "num_examples": len(dataset),
-        "features": list(dataset.features.keys()),
-        "num_features": len(dataset.features)
-    }
-
-
-def prepare_unsupervised_data(dataset: Dataset, shuffle: bool = True) -> Tuple[Dataset, Dataset]:
-    """
-    Prepare data for unsupervised SimCSE-style training.
-    
-    Args:
-        dataset: Career dataset with 'text' column
-        shuffle: Whether to shuffle the data
-        
-    Returns:
-        Tuple of (train_dataset, eval_dataset)
-    """
-    
-    texts = dataset['text']
-    
-    if shuffle:
-        indices = np.random.permutation(len(texts))
-        texts = [texts[i] for i in indices]
-    
-    # Split 90/10 for train/eval
-    split_idx = int(0.9 * len(texts))
-    train_texts = texts[:split_idx]
-    eval_texts = texts[split_idx:]
-    
-    # Create datasets - for unsupervised learning, we only need the texts
-    # The model will apply different dropout to the same text for contrastive learning
-    train_dataset = Dataset.from_dict({'texts': train_texts})
-    eval_dataset = Dataset.from_dict({'texts': eval_texts})
-    
-    return train_dataset, eval_dataset
-
-
-def create_simcse_pairs(texts: List[str], include_hard_negatives: bool = True) -> Dataset:
-    """
-    Create training pairs for SimCSE-style contrastive learning.
-    
-    Key insight: Instead of manual pair generation, we use the same text twice
-    and let dropout create the positive pairs automatically.
-    
-    Args:
-        texts: List of input texts
-        include_hard_negatives: Whether to include hard negative examples
-        
-    Returns:
-        Dataset suitable for contrastive learning
-    """
-    
-    # For SimCSE, we create input pairs where each text appears with itself
-    # The SentenceTransformer will apply different dropout masks, creating
-    # positive pairs automatically
-    
-    pairs = []
-    
-    for text in texts:
-        pairs.append({
-            'texts': [text, text]  # Same text twice - different dropout will be applied
-        })
-        
-    # Add some hard negatives if requested
-    if include_hard_negatives and len(texts) > 1:
-        # Sample random pairs as hard negatives
-        num_hard_negatives = min(len(texts) // 4, 1000)
-        for _ in range(num_hard_negatives):
-            idx1, idx2 = np.random.choice(len(texts), 2, replace=False)
-            pairs.append({
-                'texts': [texts[idx1], texts[idx2]]  # Different texts as negatives
-            })
-    
-    return Dataset.from_list(pairs)

@@ -86,7 +86,7 @@ def create_job_card(job, rank):
         
         # Job Title
         html.H4(
-            job.get('title', 'Unknown Position'),
+            job.get('position', job.get('title', 'Unknown Position')),
             style={
                 'color': '#2c3e50',
                 'margin': '0 0 8px 0',
@@ -105,6 +105,33 @@ def create_job_card(job, rank):
                 'fontWeight': 'bold'
             }
         ),
+        
+        # Category and Experience
+        html.Div([
+            html.Span(
+                f"📂 {job.get('category', 'Unknown')}",
+                style={
+                    'backgroundColor': '#3498db',
+                    'color': 'white',
+                    'padding': '4px 8px',
+                    'borderRadius': '12px',
+                    'fontSize': '11px',
+                    'marginRight': '8px',
+                    'display': 'inline-block'
+                }
+            ),
+            html.Span(
+                f"💼 {job.get('experience', 'Not specified')}",
+                style={
+                    'backgroundColor': '#95a5a6',
+                    'color': 'white',
+                    'padding': '4px 8px',
+                    'borderRadius': '12px',
+                    'fontSize': '11px',
+                    'display': 'inline-block'
+                }
+            )
+        ], style={'marginBottom': '12px'}),
         
         # Description
         html.P(

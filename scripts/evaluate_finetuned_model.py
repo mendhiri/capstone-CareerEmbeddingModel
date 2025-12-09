@@ -1,0 +1,71 @@
+#!/usr/bin/env python3
+"""
+Calculate STS, MRR, AUC, and Average Precision for fine-tuned model.
+"""
+
+import os
+import sys
+import numpy as np
+import pandas as pd
+from sklearn.metrics import average_precision_score, roc_auc_score
+from sklearn.metrics.pairwise import cosine_similarity
+from scipy.stats import pearsonr, spearmanr
+from sentence_transformers import SentenceTransformer
+from sentence_transformers.evaluation import EmbeddingSimilarityEvaluator
+import warnings
+warnings.filterwarnings('ignore')
+
+# Add src to path
+sys.path.append(os.path.join(os.path.dirname(__file__), '..'))
+
+class FinetunedModelEvaluator:
+    """Comprehensive evaluator for fine-tuned model performance."""
+    
+    def __init__(self):
+        self.data_dir = "src/data/processed"
+        self.results_dir = "experiments/finetuned_evaluation"
+        os.makedirs(self.results_dir, exist_ok=True)
+        
+        # Load data and model
+        self.load_data_and_model()
+        
+    def load_data_and_model(self):
+        """Load test data and fine-tuned model."""
+        print("Loading data and fine-tuned model...")
+        
+        # Load test data
+        self.test_data = pd.read_pickle(f"{self.data_dir}/test_split.pkl")
+        print(f"Test data: {len(self.test_data)} samples")
+        
+        # Sample for evaluation (manageable size)
+        sample_size = min(2000, len(self.test_data))
+        sample_indices = np.random.choice(len(self.test_data), sample_size, replace=False, random_state=42)
+        self.test_data = self.test_data.iloc[sample_indices].reset_index(drop=True)
+        
+        # Load fine-tuned model
+        try:
+            self.model = SentenceTransformer('models/finetuned_model')
+            print(f"✅ Fine-tuned model loaded successfully")
+        except Exception as e:
+            print(f"❌ Error loading fine-tuned model: {e}")
+            return False
+        
+        # Prepare job texts
+        self.job_texts = []
+        self.job_categories = []
+        
+        for _, row in self.test_data.iterrows():
+            position = str(row['Position']).strip()
+            description = str(row['Long Description']).strip()[:300]
+            job_text = f"{position}: {description}"
+            self.job_texts.append(job_text)
+            self.job_categories.append(row['Primary Keyword'])
+        
+        print(f"Prepared {len(self.job_texts)} job texts for evaluation")
+        
+        # Generate embeddings
+        print("Generating embeddings...")
+        self.embeddings = self.model.encode(self.job_texts, show_progress_bar=True, convert_to_numpy=True)
+        print(f"Embeddings shape: {self.embeddings.shape}")
+        
+        return True\n    \n    def calculate_sts_metrics(self):\n        \"\"\"Calculate Semantic Textual Similarity metrics.\"\"\"\n        print(\"\\n=== CALCULATING STS METRICS ===\")\n        \n        # Create similarity pairs from same categories\n        similarity_scores = []\n        similarity_labels = []\n        \n        # Get unique categories\n        unique_categories = list(set(self.job_categories))\n        \n        for category in unique_categories[:15]:  # Limit to top 15 categories for computation\n            cat_indices = [i for i, cat in enumerate(self.job_categories) if cat == category]\n            \n            if len(cat_indices) < 3:\n                continue\n                \n            # Sample pairs within category (positive pairs)\n            for i in range(min(10, len(cat_indices))):\n                for j in range(i+1, min(i+6, len(cat_indices))):\n                    idx1, idx2 = cat_indices[i], cat_indices[j]\n                    sim = cosine_similarity([self.embeddings[idx1]], [self.embeddings[idx2]])[0][0]\n                    similarity_scores.append(sim)\n                    similarity_labels.append(1.0)  # Same category = high similarity\n            \n            # Sample pairs with different categories (negative pairs)\n            other_categories = [c for c in unique_categories if c != category]\n            for other_cat in other_categories[:3]:  # Limit other categories\n                other_indices = [i for i, cat in enumerate(self.job_categories) if cat == other_cat]\n                if len(other_indices) == 0:\n                    continue\n                    \n                for i in range(min(5, len(cat_indices))):\n                    for j in range(min(3, len(other_indices))):\n                        idx1, idx2 = cat_indices[i], other_indices[j]\n                        sim = cosine_similarity([self.embeddings[idx1]], [self.embeddings[idx2]])[0][0]\n                        similarity_scores.append(sim)\n                        similarity_labels.append(0.0)  # Different category = low similarity\n        \n        similarity_scores = np.array(similarity_scores)\n        similarity_labels = np.array(similarity_labels)\n        \n        # Calculate correlations\n        spearman_corr, spearman_p = spearmanr(similarity_scores, similarity_labels)\n        pearson_corr, pearson_p = pearsonr(similarity_scores, similarity_labels)\n        \n        print(f\"STS Spearman Correlation: {spearman_corr:.4f} (p={spearman_p:.6f})\")\n        print(f\"STS Pearson Correlation: {pearson_corr:.4f} (p={pearson_p:.6f})\")\n        \n        return {\n            'spearman_correlation': spearman_corr,\n            'spearman_p_value': spearman_p,\n            'pearson_correlation': pearson_corr,\n            'pearson_p_value': pearson_p,\n            'num_pairs': len(similarity_scores)\n        }\n    \n    def calculate_retrieval_metrics(self):\n        \"\"\"Calculate MRR, AUC, and Average Precision for retrieval tasks.\"\"\"\n        print(\"\\n=== CALCULATING RETRIEVAL METRICS ===\")\n        \n        # Use job-to-job retrieval task\n        mrr_scores = []\n        auc_scores = []\n        ap_scores = []\n        \n        # Sample queries (limit for computation)\n        query_indices = np.random.choice(len(self.job_texts), min(100, len(self.job_texts)), replace=False, random_state=42)\n        \n        for query_idx in query_indices:\n            query_embedding = self.embeddings[query_idx]\n            query_category = self.job_categories[query_idx]\n            \n            # Calculate similarities with all other jobs\n            similarities = cosine_similarity([query_embedding], self.embeddings)[0]\n            \n            # Remove self-similarity\n            similarities[query_idx] = -1\n            \n            # Create relevance labels (1 for same category, 0 for different)\n            relevance_labels = np.array([1 if cat == query_category else 0 for cat in self.job_categories])\n            relevance_labels[query_idx] = 0  # Remove self\n            \n            # Skip if no relevant documents\n            if np.sum(relevance_labels) == 0:\n                continue\n            \n            # Sort by similarity (descending)\n            sorted_indices = np.argsort(similarities)[::-1]\n            sorted_relevance = relevance_labels[sorted_indices]\n            sorted_similarities = similarities[sorted_indices]\n            \n            # Calculate MRR (Mean Reciprocal Rank)\n            first_relevant_rank = None\n            for rank, relevant in enumerate(sorted_relevance, 1):\n                if relevant == 1:\n                    first_relevant_rank = rank\n                    break\n            \n            if first_relevant_rank is not None:\n                mrr_scores.append(1.0 / first_relevant_rank)\n            else:\n                mrr_scores.append(0.0)\n            \n            # Calculate AUC and Average Precision\n            if len(np.unique(sorted_relevance)) > 1:  # Need both positive and negative examples\n                try:\n                    auc = roc_auc_score(sorted_relevance, sorted_similarities)\n                    auc_scores.append(auc)\n                except:\n                    pass\n                \n                try:\n                    ap = average_precision_score(sorted_relevance, sorted_similarities)\n                    ap_scores.append(ap)\n                except:\n                    pass\n        \n        # Calculate final metrics\n        final_mrr = np.mean(mrr_scores) if mrr_scores else 0.0\n        final_auc = np.mean(auc_scores) if auc_scores else 0.0\n        final_ap = np.mean(ap_scores) if ap_scores else 0.0\n        \n        print(f\"Mean Reciprocal Rank (MRR): {final_mrr:.4f}\")\n        print(f\"Area Under Curve (AUC): {final_auc:.4f}\")\n        print(f\"Average Precision: {final_ap:.4f}\")\n        \n        return {\n            'mrr': final_mrr,\n            'auc': final_auc,\n            'average_precision': final_ap,\n            'num_queries': len(query_indices),\n            'valid_mrr_queries': len(mrr_scores),\n            'valid_auc_queries': len(auc_scores),\n            'valid_ap_queries': len(ap_scores)\n        }\n    \n    def calculate_precision_at_k(self, k_values=[1, 5, 10]):\n        \"\"\"Calculate Precision@K for different K values.\"\"\"\n        print(f\"\\n=== CALCULATING PRECISION@K ===\")\n        \n        precision_results = {f'precision_at_{k}': [] for k in k_values}\n        \n        # Sample queries\n        query_indices = np.random.choice(len(self.job_texts), min(100, len(self.job_texts)), replace=False, random_state=42)\n        \n        for query_idx in query_indices:\n            query_embedding = self.embeddings[query_idx]\n            query_category = self.job_categories[query_idx]\n            \n            # Calculate similarities\n            similarities = cosine_similarity([query_embedding], self.embeddings)[0]\n            similarities[query_idx] = -1  # Remove self\n            \n            # Sort by similarity\n            sorted_indices = np.argsort(similarities)[::-1]\n            \n            # Calculate precision@k for each k\n            for k in k_values:\n                top_k_indices = sorted_indices[:k]\n                top_k_categories = [self.job_categories[idx] for idx in top_k_indices]\n                \n                relevant_in_top_k = sum(1 for cat in top_k_categories if cat == query_category)\n                precision_k = relevant_in_top_k / k\n                precision_results[f'precision_at_{k}'].append(precision_k)\n        \n        # Calculate averages\n        final_precision = {}\n        for k in k_values:\n            final_precision[f'precision_at_{k}'] = np.mean(precision_results[f'precision_at_{k}'])\n            print(f\"Precision@{k}: {final_precision[f'precision_at_{k}']:.4f}\")\n        \n        return final_precision\n    \n    def run_comprehensive_evaluation(self):\n        \"\"\"Run all evaluation metrics.\"\"\"\n        print(\"=\"*60)\n        print(\"FINE-TUNED MODEL EVALUATION\")\n        print(\"=\"*60)\n        \n        results = {}\n        \n        # 1. STS Metrics\n        results['sts'] = self.calculate_sts_metrics()\n        \n        # 2. Retrieval Metrics  \n        results['retrieval'] = self.calculate_retrieval_metrics()\n        \n        # 3. Precision@K\n        results['precision_at_k'] = self.calculate_precision_at_k()\n        \n        # 4. Summary\n        self.print_summary(results)\n        \n        # Save results\n        import json\n        results_file = f\"{self.results_dir}/finetuned_evaluation_results.json\"\n        \n        # Convert numpy types for JSON serialization\n        def convert_numpy(obj):\n            if isinstance(obj, np.floating):\n                return float(obj)\n            elif isinstance(obj, np.integer):\n                return int(obj)\n            elif isinstance(obj, dict):\n                return {key: convert_numpy(value) for key, value in obj.items()}\n            elif isinstance(obj, list):\n                return [convert_numpy(item) for item in obj]\n            else:\n                return obj\n        \n        json_results = convert_numpy(results)\n        \n        with open(results_file, 'w') as f:\n            json.dump(json_results, f, indent=2)\n        \n        print(f\"\\n✅ Results saved to: {results_file}\")\n        \n        return results\n    \n    def print_summary(self, results):\n        \"\"\"Print evaluation summary.\"\"\"\n        print(\"\\n\" + \"=\"*60)\n        print(\"EVALUATION SUMMARY\")\n        print(\"=\"*60)\n        \n        print(\"\\n📊 SEMANTIC TEXTUAL SIMILARITY:\")\n        print(f\"   Spearman Correlation: {results['sts']['spearman_correlation']:.4f}\")\n        print(f\"   Pearson Correlation:  {results['sts']['pearson_correlation']:.4f}\")\n        print(f\"   Number of pairs:      {results['sts']['num_pairs']}\")\n        \n        print(\"\\n🔍 RETRIEVAL PERFORMANCE:\")\n        print(f\"   Mean Reciprocal Rank: {results['retrieval']['mrr']:.4f}\")\n        print(f\"   Area Under Curve:     {results['retrieval']['auc']:.4f}\")\n        print(f\"   Average Precision:    {results['retrieval']['average_precision']:.4f}\")\n        \n        print(\"\\n🎯 PRECISION METRICS:\")\n        for metric, value in results['precision_at_k'].items():\n            print(f\"   {metric.replace('_', ' ').title()}: {value:.4f}\")\n        \n        print(\"\\n💡 PERFORMANCE ANALYSIS:\")\n        \n        # Performance interpretation\n        sts_performance = \"Excellent\" if results['sts']['spearman_correlation'] > 0.7 else \\\n                         \"Good\" if results['sts']['spearman_correlation'] > 0.5 else \\\n                         \"Moderate\" if results['sts']['spearman_correlation'] > 0.3 else \"Poor\"\n        \n        mrr_performance = \"Excellent\" if results['retrieval']['mrr'] > 0.8 else \\\n                         \"Good\" if results['retrieval']['mrr'] > 0.6 else \\\n                         \"Moderate\" if results['retrieval']['mrr'] > 0.4 else \"Poor\"\n        \n        print(f\"   STS Performance:      {sts_performance}\")\n        print(f\"   Retrieval Performance: {mrr_performance}\")\n        print(f\"   Model Effectiveness:   {'High' if results['retrieval']['auc'] > 0.7 else 'Moderate'}\")\n\nif __name__ == \"__main__\":\n    evaluator = FinetunedModelEvaluator()\n    results = evaluator.run_comprehensive_evaluation()

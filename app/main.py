@@ -26,7 +26,13 @@ from callbacks.visualization import register_visualization_callbacks
 from utils.data_utils import load_real_career_data, get_career_data_path, get_job_statistics
 
 # Import vector database
-from src.utils.vector_db import CareerVectorDB, create_vector_database, search_jobs
+try:
+    from src.utils.vector_db import CareerVectorDB, create_vector_database, search_jobs
+except ImportError:
+    logger.warning("Vector DB module not found, creating simple fallback")
+    CareerVectorDB = None
+    create_vector_database = None
+    search_jobs = None
 
 # Global variables
 model = None
@@ -37,77 +43,98 @@ def load_model():
     """Load the career embedding model"""
     global model
     
-    logger.info("🚀 Loading career embedding model...")
+    logger.info("Loading career embedding model...")
     
-    # Try to load fine-tuned model first
+    # Use SimCSE v4 model
     model_path = "models/career-embedding-simcse-v4"
     
     if os.path.exists(model_path):
         try:
             model = SentenceTransformer(model_path)
-            logger.info(f"✅ Loaded fine-tuned model from {model_path}")
-            return "Fine-tuned Career Model"
+            logger.info(f"Loaded SimCSE v4 model from {model_path}")
+            return "Fine-tuned SimCSE v4 Model"
         except Exception as e:
-            logger.warning(f"❌ Error loading fine-tuned model: {e}")
+            logger.warning(f"Failed to load {model_path}: {e}")
     
     # Fallback to base model
     try:
         base_model = "sentence-transformers/all-MiniLM-L6-v2"
         model = SentenceTransformer(base_model)
-        logger.info(f"📋 Using base model: {base_model}")
+        logger.info(f"Using base model: {base_model}")
         return "Base SentenceTransformer Model"
     except Exception as e:
-        logger.error(f"❌ Error loading any model: {e}")
+        logger.error(f"Error loading any model: {e}")
         return "No Model Available"
 
 def load_and_process_data():
     """Load and process career data using vector database"""
     global vector_db, app_stats
     
-    logger.info("📊 Setting up vector database...")
+    logger.info("Setting up vector database...")
     
-    # Get data path
-    data_path = get_career_data_path()
+    # Try different data paths
+    data_paths = [
+        "src/data/raw/djinni.parquet",
+        "src/data/processed/jobs_data.pkl",
+        "src/data/processed/test_split.pkl"
+    ]
+    
+    data_path = None
+    for path in data_paths:
+        if os.path.exists(path):
+            data_path = path
+            break
+    
     if not data_path:
-        logger.error("❌ No career data found")
+        logger.error("No career data found")
         return
     
-    logger.info(f"📂 Data source: {data_path}")
+    logger.info(f"Data source: {data_path}")
     
-    # Create or load vector database
+    # Create or load vector database with caching
     try:
-        vector_db = create_vector_database(data_path, model, force_rebuild=False)
+        if create_vector_database:
+            vector_db = create_vector_database(data_path, model, use_cache=True)
+        else:
+            # Simple fallback - load data directly
+            vector_db = CareerVectorDB(data_path) if CareerVectorDB else None
+            if vector_db:
+                vector_db.generate_embeddings(model)
         
-        # Get statistics
-        db_stats = vector_db.get_statistics()
-        app_stats.update({
-            'total_jobs': db_stats['total_jobs'],
-            'categories_count': len(db_stats.get('categories', {}))
-        })
-        
-        logger.info(f"✅ Vector database ready with {app_stats['total_jobs']} jobs")
-        logger.info(f"📈 Categories: {app_stats['categories_count']}")
+        if vector_db:
+            # Get statistics
+            db_stats = vector_db.get_statistics()
+            app_stats.update({
+                'total_jobs': db_stats['total_jobs'],
+                'categories_count': db_stats.get('categories', 0)
+            })
+            
+            logger.info(f"Vector database ready with {app_stats['total_jobs']} jobs")
+            logger.info(f"Categories: {app_stats['categories_count']}")
         
     except Exception as e:
-        logger.error(f"❌ Error setting up vector database: {e}")
+        logger.error(f"Error setting up vector database: {e}")
         vector_db = None
 
 def semantic_search(query, top_k=5):
     """Perform semantic search using vector database"""
     
     if not vector_db or model is None:
-        logger.warning("⚠️ Search not available - missing vector DB or model")
+        logger.warning("Search not available - missing vector DB or model")
         return []
     
     try:
         # Use vector database search
-        results = search_jobs(vector_db, query, model, top_k)
+        if search_jobs:
+            results = search_jobs(vector_db, query, model, top_k)
+        else:
+            results = vector_db.search(query, model, top_k)
         
-        logger.info(f"🔍 Found {len(results)} results for query: '{query}'")
+        logger.info(f"Found {len(results)} results for query: '{query}'")
         return results
         
     except Exception as e:
-        logger.error(f"❌ Error in semantic search: {e}")
+        logger.error(f"Error in semantic search: {e}")
         return []
 
 def get_visualization_data(sample_size=1000):

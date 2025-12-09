@@ -1,0 +1,23 @@
+{
+  "sts": {
+    "spearman_correlation": 0.6444550402024797,
+    "spearman_p_value": 4.750642086953536e-168,
+    "pearson_correlation": 0.6373584150394457,
+    "pearson_p_value": 2.8315949590145857e-163,
+    "num_pairs": 1425
+  },
+  "retrieval": {
+    "mrr": 0.8362549869356903,
+    "auc": 0.8717265212716063,
+    "average_precision": 0.5212194763819444,
+    "num_queries": 100,
+    "valid_mrr_queries": 100,
+    "valid_auc_queries": 100,
+    "valid_ap_queries": 100
+  },
+  "precision_at_k": {
+    "precision_at_1": 0.78,
+    "precision_at_5": 0.7560000000000001,
+    "precision_at_10": 0.745
+  }
+}
