@@ -117,20 +117,24 @@ def load_and_process_data():
         vector_db = None
 
 def semantic_search(query, top_k=5):
-    """Perform semantic search using vector database"""
+    """Perform semantic search using vector database with GPU optimization"""
     
     if not vector_db or model is None:
         logger.warning("Search not available - missing vector DB or model")
         return []
     
     try:
-        # Use vector database search
+        import time
+        start_time = time.time()
+        
+        # Use vector database search (optimized with GPU)
         if search_jobs:
             results = search_jobs(vector_db, query, model, top_k)
         else:
             results = vector_db.search(query, model, top_k)
         
-        logger.info(f"Found {len(results)} results for query: '{query}'")
+        search_time = time.time() - start_time
+        logger.info(f"Found {len(results)} results for query: '{query}' in {search_time:.3f}s")
         return results
         
     except Exception as e:
@@ -174,8 +178,8 @@ def initialize_app():
     
     # Set custom HTML template
     app.index_string = get_app_index_string()
-    
     # Create layout
+    
     app.layout = create_main_layout(
         model_status=app_stats['model_status'],
         total_jobs=app_stats['total_jobs'],

@@ -59,8 +59,8 @@ class CareerVectorDB:
             logger.error(f"Error loading embeddings: {e}")
             return False
     
-    def generate_embeddings(self, model: SentenceTransformer, text_column: str = 'combined_text'):
-        """Generate embeddings for the career data."""
+    def generate_embeddings(self, model: SentenceTransformer, text_column: str = 'combined_text', batch_size: int = 64):
+        """Generate embeddings for the career data with optimized batching."""
         if self.data is None:
             logger.error("No data loaded")
             return False
@@ -74,7 +74,15 @@ class CareerVectorDB:
                 )
             
             texts = self.data['combined_text'].tolist()
-            self.embeddings = model.encode(texts, show_progress_bar=True, convert_to_numpy=True)
+            
+            # Optimized encoding with larger batch size and GPU
+            self.embeddings = model.encode(
+                texts, 
+                batch_size=batch_size,  # Larger batch for GPU efficiency
+                show_progress_bar=True, 
+                convert_to_numpy=True,
+                device='cuda' if model.device.type == 'cuda' else None
+            )
             
             logger.info(f"Generated embeddings shape: {self.embeddings.shape}")
             return True
@@ -83,17 +91,32 @@ class CareerVectorDB:
             return False
     
     def search(self, query_text: str, model: SentenceTransformer, top_k: int = 10) -> List[Tuple]:
-        """Search for similar jobs using semantic similarity."""
+        """Search for similar jobs using semantic similarity with GPU optimization."""
         if self.embeddings is None or self.data is None:
             logger.error("No embeddings or data loaded")
             return []
         
         try:
-            # Generate query embedding
-            query_embedding = model.encode([query_text], convert_to_numpy=True)
+            # Generate query embedding with GPU
+            query_embedding = model.encode(
+                [query_text], 
+                convert_to_tensor=True,  # Keep on GPU
+                show_progress_bar=False
+            )
             
-            # Calculate similarities
-            similarities = cosine_similarity(query_embedding, self.embeddings)[0]
+            # Convert embeddings to tensor for GPU computation
+            import torch
+            if torch.cuda.is_available():
+                embeddings_tensor = torch.tensor(self.embeddings, device=query_embedding.device)
+                
+                # GPU-accelerated cosine similarity
+                similarities = torch.nn.functional.cosine_similarity(
+                    query_embedding, embeddings_tensor, dim=1
+                ).cpu().numpy()
+            else:
+                # Fallback to CPU
+                query_embedding = query_embedding.cpu().numpy()
+                similarities = cosine_similarity(query_embedding, self.embeddings)[0]
             
             # Get top-k results
             top_indices = np.argsort(similarities)[::-1][:top_k]
